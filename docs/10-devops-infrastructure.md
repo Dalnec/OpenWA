@@ -51,7 +51,7 @@ RUN npm run build && npm run dashboard:ci -- --include=dev && npm run dashboard:
 # Production stage: runtime dependencies only, without install scripts; the dependency patchers
 # run in the same RUN, and any one failing fails the build.
 RUN npm ci --omit=dev --ignore-scripts \
-    && node scripts/patch-wwebjs-201832.js \
+    && node scripts/patch-wwebjs-newsletter-preview.js \
     # ... one `&& node scripts/patch-*.js \` line per patcher ...
     && npm cache clean --force
 
@@ -167,9 +167,9 @@ version: '3.8'
 services:
   app:
     image: ghcr.io/rmyndharis/openwa:latest
-    # Teardown takes up to 63 s with every datastore on; raise this by the amount SHUTDOWN_DELAY_MS or
+    # Teardown takes up to 76 s with every datastore on; raise this by the amount SHUTDOWN_DELAY_MS or
     # WEBHOOK_SHUTDOWN_DRAIN_MS exceeds its default, or Docker's 10 s default kills the container mid-teardown.
-    stop_grace_period: 75s
+    stop_grace_period: 90s
     deploy:
       replicas: 1
       resources:
@@ -445,6 +445,13 @@ LOG_FORMAT=json
 # for the queue alone therefore also enables the cache.
 # CACHE_ENABLED=true
 # QUEUE_ENABLED=true   # process webhooks/ingress through the BullMQ queue
+# The built-in container (and the compose redis service) caps Redis at 256 MB of its 512 MB memory limit,
+# leaving the rest for fragmentation and the append-only rewrite. Once full it refuses new jobs and the
+# gateway dispatches webhooks and ingress deliveries directly instead of queueing them.
+# Finished jobs past their retention age (an hour, failed ones a day) are also removed every five minutes,
+# so a full Redis takes new jobs again once they have aged out, even when no job can finish.
+# A load whose jobs younger than that need more than 256 MB is delivered directly while Redis is full: raise
+# the redis service's mem_limit and --maxmemory together in a compose override (maxmemory about half).
 # Deployments that use the queue on one shared Redis need a distinct QUEUE_PREFIX each (default bull; up
 # to 64 letters, digits, dots, underscores or hyphens, starting with a letter or digit). A queue is named
 # only by its prefix and name, so two deployments on the same prefix take each other's webhook jobs and
@@ -1009,7 +1016,7 @@ export class MetricsService {
 | `openwa_ingress_dedup_body_mismatches_total` | counter   | none                                | Ingress requests with different body bytes under an existing delivery id since process start                                                                                                       |
 | `openwa_session_reconnect_attempts_total`    | counter   | —                                   | Reconnect attempts scheduled across all sessions since process start                                                                                                                               |
 | `openwa_session_reconnect_loop_alerts_total` | counter   | —                                   | Reconnect-loop alerts emitted since process start                                                                                                                                                  |
-| `openwa_sessions_restricted`                 | gauge     | —                                   | Sessions whose account WhatsApp is currently restricting                                                                                                                                           |
+| `openwa_sessions_restricted`                 | gauge     | —                                   | Sessions whose account WhatsApp is currently restricting; a passkey request counts until `ready`, a delete or a restart                                                                            |
 | `openwa_send_pacing_refusals_total`          | counter   | `reason`                            | Sends refused by the pacing governor since process start                                                                                                                                           |
 | `http_requests_total`                        | counter   | `method`, `route`, `status`         | API (`/api`) requests by method, route and status, refusals and preflights included (`(unmatched)`); `499` if the client left during handling, `408`/`503` for a dropped body; Bull Board excluded |
 | `http_request_duration_seconds`              | histogram | `method`, `route`                   | HTTP request duration (`_bucket` / `_sum` / `_count`)                                                                                                                                              |
@@ -1017,6 +1024,8 @@ export class MetricsService {
 The last two are deliberately **unprefixed** so a generic RED dashboard or alert rule matches them
 without knowing anything about OpenWA. They come from `src/common/metrics/request-metrics.ts`, which
 `render()` splices into the same output.
+
+A ready-made Grafana dashboard for these series is in [`examples/grafana/`](./examples/grafana/README.md).
 
 The `status` label is the status the gateway sent. A request that ends without one is counted under the status
 below, so a dropped upload is not mistaken for a success: `499` when the client closed the connection while the
@@ -1080,60 +1089,7 @@ seen, so keep new renderers on that composition.
 
 ### Grafana Dashboard Definition
 
-```json
-// monitoring/grafana/dashboards/openwa.json — panels use the openwa_* metrics OpenWA exports
-{
-  "title": "OpenWA Dashboard",
-  "uid": "openwa-main",
-  "panels": [
-    {
-      "title": "Active Sessions",
-      "type": "stat",
-      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
-      "targets": [{ "expr": "openwa_sessions_active" }]
-    },
-    {
-      "title": "Stored Outgoing Messages",
-      "type": "stat",
-      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
-      "targets": [{ "expr": "openwa_messages_total{direction=\"outgoing\"}" }]
-    },
-    {
-      "title": "Failed Messages",
-      "type": "stat",
-      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
-      "targets": [{ "expr": "openwa_messages_failed_total" }]
-    },
-    {
-      "title": "Sessions by Status",
-      "type": "timeseries",
-      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
-      "targets": [{ "expr": "openwa_sessions", "legendFormat": "{{status}}" }]
-    },
-    {
-      "title": "Stored Messages by Direction",
-      "type": "timeseries",
-      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
-      "targets": [{ "expr": "openwa_messages_total", "legendFormat": "{{direction}}" }]
-    },
-    {
-      "title": "Process Memory",
-      "type": "timeseries",
-      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
-      "targets": [
-        { "expr": "openwa_process_resident_memory_bytes / 1024 / 1024", "legendFormat": "RSS (MB)" },
-        { "expr": "openwa_process_heap_used_bytes / 1024 / 1024", "legendFormat": "Heap used (MB)" }
-      ]
-    },
-    {
-      "title": "Uptime",
-      "type": "stat",
-      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
-      "targets": [{ "expr": "openwa_process_uptime_seconds" }]
-    }
-  ]
-}
-```
+The dashboard is [`examples/grafana/openwa-overview.json`](./examples/grafana/openwa-overview.json). Its [README](./examples/grafana/README.md) covers the import and the dashboards provider the Compose stack above does not define.
 
 ### Structured Logging
 

@@ -23,8 +23,18 @@
   <img src="https://img.shields.io/github/package-json/dependency-version/rmyndharis/OpenWA/@nestjs/core?label=NestJS&color=red" alt="NestJS"/>
   <img src="https://img.shields.io/badge/docker-ready-blue.svg" alt="Docker"/>
   <img src="https://img.shields.io/github/package-json/dependency-version/rmyndharis/OpenWA/dev/typescript?label=TypeScript&color=3178C6" alt="TypeScript"/>
-  <a href="https://buymeacoffee.com/rmyndharis"><img src="https://img.shields.io/badge/Buy_Me_a_Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee"/></a>
+  <a href="https://github.com/sponsors/rmyndharis"><img src="https://img.shields.io/badge/sponsor-GitHub-EA4AAA?logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"/></a>
 </p>
+
+<p align="center">
+  <a href="https://affiliates.wati.io/k2dy1omdu3we"><img src="docs/sponsors/wati-banner.png" alt="Sponsored by Wati. Want to send WhatsApp without unofficial-client risks? Use Wati's Official WhatsApp API."/></a>
+</p>
+
+<p align="center">Sponsored by Wati, an official WhatsApp API option</p>
+
+<p align="center">Want to send WhatsApp stably, without unofficial-client risks? Use Wati's official WhatsApp API: a managed cloud API with no self-hosting required, where you can start chats with customers who've opted in, using approved message templates. REST API, webhooks and an MCP server for MCP-compatible AI agents are built in.</p>
+
+<p align="center"><a href="https://affiliates.wati.io/k2dy1omdu3we">Start for free →</a> · No credit card required</p>
 
 ---
 
@@ -68,7 +78,7 @@ This lets you point an **AI agent or third-party integration at a shared account
 
 Identity is matched through the lid mapping table: a contact allowlisted by phone number also matches the same person's `@lid` privacy id once the table maps the two, and an unmapped `@lid` is refused rather than guessed. A lid's digits are never mistaken for a phone number, so `555000111@lid` does not admit `555000111@c.us`. When a session reports a privacy id new to the gateway for a number the table already maps to another reported id, as when the number passes to someone else, the gateway logs a warning and writes a `phone_second_lid_reported` audit row under that session, so the keys that name either can be reviewed. An id the gateway no longer holds in its mapping cache (`LID_MAPPING_CACHE_MAX`) counts as new, so on a larger table a known pair can be reported again.
 
-The default covers REST routes only. Surfaces that authenticate outside the REST guard do not inherit it, so each one that can return chat data applies the fence with its own check: the `/events` WebSocket delivers only events inside the key's chats, the MCP mount authorizes each tool call against them, and the Bull Board queue dashboard refuses the key. Five list routes are usable, each filtered to the key's chats before paging: `GET /sessions/{sessionId}/chats`, `GET /sessions/{sessionId}/groups` (id, name and community parent id only), `GET /sessions/{sessionId}/contacts`, `GET /sessions/{sessionId}/labels/{labelId}/chats` and `GET /api/search` (the built-in provider; a search plugin answers `403`).
+The default covers REST routes only. Surfaces that authenticate outside the REST guard do not inherit it, so each one that can return chat data applies the fence with its own check: the `/events` WebSocket delivers only events inside the key's chats, the MCP mount authorizes each tool call against them, and the Bull Board queue dashboard refuses the key. Five list routes are usable, each filtered to the key's chats before paging: `GET /sessions/{sessionId}/chats`, `GET /sessions/{sessionId}/groups` (id, name and community parent id only), `GET /sessions/{sessionId}/contacts`, `GET /sessions/{sessionId}/labels/{labelId}/chats` and `GET /api/search` (the built-in provider; under `SEARCH_PROVIDER=auto`, chat-restricted queries fall back to the built-in provider when a search plugin is active, and a search plugin answers `403` when no built-in fallback is available).
 
 The API also accepts `allowedChats` on an admin key, but no admin-only route is open to a chat-scoped key, and the last usable admin key cannot be scoped this way.
 
@@ -101,7 +111,7 @@ These are practical guardrails, not guarantees — but they materially reduce th
 2. **Don't cold-blast strangers.** Sending the first-ever message to a large batch of numbers that have never messaged you is the single most reliable way to get restricted — on either engine.
 3. **Pace sends per session.** Set `SEND_PACING_ENABLED=true` (off by default) for a per-session daily cap: an allowance that grows with the session's age (`SEND_PACING_WARMUP_SCHEDULE`), a separate cap on new conversations (`SEND_PACING_COLD_DAILY_CAP`) and a consecutive-failure breaker; [R002 in the risk guide](docs/16-risk-management.md#r002-user-account-banned) lists what it counts. No per-minute cap is enforced, so spacing within a day is up to the caller: bulk sends wait `delayBetweenMessages` between messages, and single text sends pause behind a typing indicator (`SIMULATE_TYPING`, on by default). A few messages per minute per session is sustainable; "thousands in an hour" is not. The `RATE_LIMIT_*` variables are API abuse protection, counted per route and client IP, not a send cap: they throttle dashboard and read traffic too.
 4. **Use opted-in recipients.** The safest workloads are replies and alerts to people who already expect to hear from you (OTP to your own users, order updates, support replies).
-5. **Keep a fallback.** For anything auth-critical or revenue-critical, keep an SMS / email / official-Cloud-API path. Do not bet a login flow solely on an unofficial client.
+5. **Keep a fallback.** For anything auth-critical or revenue-critical, keep an SMS / email / official-Cloud-API path. Do not bet a login flow solely on an unofficial client. For a ready-made official path, try [Wati](https://affiliates.wati.io/k2dy1omdu3we) (OpenWA's sponsor), an official Meta Business Partner that gives you the official WhatsApp Business API, you can start a trial for free.
 6. **Mind the hosting IP.** Cheap datacenter IPs are flagged more aggressively than residential ones. A residential proxy (supported per-session via the proxy settings) can help; it is not a license to spam.
 
 ### Known platform behaviour (not bugs)
@@ -115,6 +125,8 @@ A few things that look like bugs but are actually server-side WhatsApp policy, n
 ### Compliance
 
 For any deployment where ethical, legal, or regulatory compliance matters (healthcare, finance, large-scale commercial messaging, anything touching end users in the EU/EEA under DMA/GDPR framings), treat OpenWA as **not approved** and use Meta's [official WhatsApp Cloud API](https://developers.facebook.com/docs/whatsapp/cloud-api). OpenWA is an excellent fit for personal projects, internal tooling, automation hobbyists, and learning — it is not a drop-in replacement for the official API in regulated environments.
+
+Want the official API, ready to use? [Wati](https://affiliates.wati.io/k2dy1omdu3we), OpenWA's sponsor, is an official Meta Business Partner that sets you up on the official WhatsApp Business API: number onboarding, approved message templates, REST API, webhooks and MCP, all built in. It avoids the risks that come with unofficial clients, and there's no need to self-host the WhatsApp API infrastructure.
 
 📖 For the deeper, maintainer-side risk analysis (protocol-change exposure, dependency strategy, security posture), see [Risk Management (`docs/16`)](./docs/16-risk-management.md).
 
@@ -239,13 +251,17 @@ disable that policy globally.
 
 ### Docker Socket Proxy
 
-The production stack never exposes `/var/run/docker.sock` directly to the application container. Instead, a dedicated `docker-proxy` sidecar (based on [`tecnativa/docker-socket-proxy`](https://github.com/Tecnativa/docker-socket-proxy)) acts as the sole gateway to the Docker daemon:
+The production stack never exposes `/var/run/docker.sock` directly to the application container, and Docker orchestration is off by default (`DockerService` will not fall back to `/var/run/docker.sock` unless `DOCKER_ALLOW_LOCAL_SOCKET=true` is explicitly set). If you want Dashboard > Infrastructure built-in datastore orchestration under Docker Compose, opt in via the dedicated `docker-proxy` profile (based on [`tecnativa/docker-socket-proxy`](https://github.com/Tecnativa/docker-socket-proxy)) and set `DOCKER_HOST=tcp://docker-proxy:2375` in `.env`:
+
+```bash
+DOCKER_HOST=tcp://docker-proxy:2375 docker compose --profile docker-proxy up -d
+```
 
 ```
-openwa-api  ──TCP 2375──▶  docker-proxy  ──unix──▶  /var/run/docker.sock
+openwa-api  --TCP 2375-->  docker-proxy  --unix-->  /var/run/docker.sock
 ```
 
-Only the operations needed for container orchestration are enabled (`CONTAINERS`, `IMAGES`, `VOLUMES`, `PING`, plus the `POST` method switch). The application connects via the `DOCKER_HOST=tcp://docker-proxy:2375` environment variable, which `DockerService` detects automatically. Note this is an operational gateway, not a fine-grained privilege boundary: with `POST` enabled the proxy admits every method to the enabled paths and cannot scope container-create payloads, so a compromised API container would be host-root-equivalent — see `SECURITY.md` for the full threat model, mitigations, and how to disable the proxy if you don't use the built-in datastore orchestration.
+Only the operations needed for container orchestration are enabled (`CONTAINERS`, `IMAGES`, `VOLUMES`, `PING`, plus the `POST` method switch), and the sidecar runs hardened (`read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, memory/PID limits) on an internal-only network. Note this is an operational gateway, not a fine-grained privilege boundary: with `POST` enabled the proxy admits every method to the enabled paths and cannot scope container-create payloads, so a compromised API container would be host-root-equivalent. See `SECURITY.md` for the full threat model and mitigations.
 
 ### Non-root Container Execution
 
@@ -282,12 +298,13 @@ docker compose --profile postgres up -d
 docker compose --profile full up -d
 ```
 
-| Profile    | Services                                        |
-| ---------- | ----------------------------------------------- |
-| `postgres` | PostgreSQL database                             |
-| `redis`    | Redis (queue, rate limits, WebSocket fan-out)   |
-| `minio`    | S3-compatible storage (MinIO fork `pgsty/silo`) |
-| `full`     | All services above                              |
+| Profile        | Services                                                                         |
+| -------------- | -------------------------------------------------------------------------------- |
+| `docker-proxy` | Opt-in Docker socket proxy for Dashboard > Infrastructure built-in orchestration |
+| `postgres`     | PostgreSQL database                                                              |
+| `redis`        | Redis (queue, rate limits, WebSocket fan-out)                                    |
+| `minio`        | S3-compatible storage (MinIO fork `pgsty/silo`)                                  |
+| `full`         | PostgreSQL, Redis, and MinIO                                                     |
 
 A profile only starts the container; OpenWA keeps using SQLite and local storage until it is told
 to use the new service. The simplest route is **Dashboard > Infrastructure**: pick the built-in
@@ -414,7 +431,7 @@ curl -X POST http://localhost:2785/api/sessions/{sessionId}/webhooks \
 
 OpenWA can expose a **curated set of tools over the [Model Context Protocol](https://modelcontextprotocol.io)** so AI agents (Claude, Cursor, …) can drive WhatsApp. It is **off by default** and **additive** — every REST route keeps working unchanged.
 
-Set `MCP_ENABLED=true` to mount a stateless Streamable-HTTP transport at **`POST /mcp`** on the existing server (same port, no extra process). It mounts **26 read-only tools** by default — session, message, contact, group, webhook, label and automation-rule _reads_ — because the surface is read-only unless you opt out. Add `MCP_READONLY=false` to mount all **52 tools**, adding the write tier (send, reply, group operations). Either way it is a focused surface rather than the full API, so agents aren't overwhelmed.
+Set `MCP_ENABLED=true` to mount a stateless Streamable-HTTP transport at **`POST /mcp`** on the existing server (same port, no extra process). It mounts **27 read-only tools** by default — session, message, contact, group, webhook, label, automation-rule and template _reads_ — because the surface is read-only unless you opt out. Add `MCP_READONLY=false` to mount all **58 tools**, adding the write tier (send, reply, group and template operations). Either way it is a focused surface rather than the full API, so agents aren't overwhelmed.
 
 ```bash
 MCP_ENABLED=true npm run start:prod   # or set MCP_ENABLED in your .env / compose
@@ -440,9 +457,10 @@ The key can be passed as `Authorization: Bearer …` or `X-API-Key: …`. Every 
 
 - **Mint a dedicated, least-privilege key** for the agent — a non-admin, **session-scoped** key (`OPERATOR` role at most). The plaintext key is shown only once on creation; to rotate, create a new key and delete the old one.
 - The key **must not** carry an IP allow-list (`allowedIps`) — there is no genuine client IP over MCP, so such a key is rejected.
-- Set **`MCP_READONLY=true`** to mount only the read tools (no sends/writes).
+- Read-only is the default, so leave **`MCP_READONLY`** unset unless the agent must write. **`MCP_READONLY=false`** adds the write tools (sends, replies, group and template changes).
 - Set **`MCP_RATE_LIMIT_MAX`** (default `60`) to limit tool calls per API key per window.
 - Set **`MCP_RATE_LIMIT_WINDOW_MS`** (default `60000`) to control the sliding window size in milliseconds.
+- Set **`MCP_MAX_RESULT_BYTES`** (default `100000`) to cap each tool result as a single UTF-8 text block, keeping context bounded for clients such as claude.ai or ChatGPT; set `MCP_MAX_RESULT_BYTES=0` to opt out and restore embedded base64 resource offloading above 32 KiB.
 - **Do not expose `/mcp` to the public internet** without a fronting auth proxy. For a self-hosted, locally-reached deployment the static API key is appropriate; public exposure should use OAuth 2.1 (not yet built).
 
 ---
@@ -527,11 +545,11 @@ Please read our [Development Guidelines](./docs/08-development-guidelines.md) fo
 
 ---
 
-## ☕ Support
+## 💖 Support
 
-OpenWA is free and open source. If it saves you time or helps your business, you can support its development by buying me a coffee.
+OpenWA is free and open source. If it saves you time or helps your business, you can support its development through GitHub Sponsors.
 
-<a href="https://buymeacoffee.com/rmyndharis"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="50"/></a>
+<a href="https://github.com/sponsors/rmyndharis"><img src="https://img.shields.io/badge/Sponsor_on_GitHub-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"/></a>
 
 ---
 

@@ -1,10 +1,68 @@
 import 'reflect-metadata';
+import { NotImplementedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { HttpAdapterHost } from '@nestjs/core';
+import { Subject } from 'rxjs';
 import { DataSource, type QueryDeepPartialEntity } from 'typeorm';
 import { Message, MessageDirection } from '../../../modules/message/entities/message.entity';
 import { Session } from '../../../modules/session/entities/session.entity';
 import { BuiltInFtsProvider } from './builtin-fts.provider';
 import type { SearchQuery } from '../search.types';
 import { AddMessagesFts1782400000000 } from '../../../database/migrations/1782400000000-AddMessagesFts';
+import { mainThreadStatements, openWalDataSource } from '../../../../test/helpers/main-thread-statements';
+
+// A search reads rows whose later columns cost the whole inline payload stored before them, for seconds on a slow disk.
+describe('the thread the SQLite search reads on', () => {
+  let ds: DataSource;
+  let close: () => Promise<void>;
+  let provider: BuiltInFtsProvider;
+
+  beforeEach(async () => {
+    ({ dataSource: ds, close } = await openWalDataSource([Session, Message]));
+    await new AddMessagesFts1782400000000().up(ds.createQueryRunner());
+    provider = new BuiltInFtsProvider(ds, new ConfigService({ search: { containsEnabled: true } }));
+    await provider.buildContainsIndex();
+    await ds.getRepository(Message).insert(
+      [1, 2].map(timestamp => ({
+        sessionId: 's1',
+        chatId: 'c1',
+        from: 'a@c.us',
+        to: 'dest@c.us',
+        body: `hello ${timestamp}`,
+        type: 'text',
+        direction: MessageDirection.INCOMING,
+        timestamp,
+      })),
+    );
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await close();
+  });
+
+  it.each(['word', 'contains'] as const)('is not the main one (%s)', async match => {
+    // The first search builds what the index lacks, which is not what is checked here.
+    await provider.search({ q: 'hello', match });
+
+    // A page past the first also counts every match.
+    const { result: found, statements } = await mainThreadStatements(ds, () =>
+      provider.search({ q: 'hello', match, limit: 1, offset: 1 }),
+    );
+
+    expect(found.hits).toHaveLength(1);
+    expect(found.total).toBe(2);
+    expect(statements.filter(sql => /JOIN messages m\b/.test(sql))).toEqual([]);
+  });
+
+  it('still refuses a query FTS5 cannot read', async () => {
+    await expect(provider.search({ q: 'hello', match: 'word' })).resolves.toMatchObject({ total: 2 });
+    const statics = BuiltInFtsProvider as unknown as { toFts5Query: (raw: string) => string };
+    jest.spyOn(statics, 'toFts5Query').mockReturnValue('(');
+
+    await expect(provider.search({ q: 'x', match: 'word' })).rejects.toThrow('Malformed search query');
+  });
+});
 
 describe('BuiltInFtsProvider (sqlite)', () => {
   let ds: DataSource;
@@ -405,5 +463,107 @@ describe('BuiltInFtsProvider (sqlite)', () => {
     expect(oldTerm.hits.map(h => h.body)).not.toContain('hello world');
     const newTerm = await provider.search({ q: 'goodbye' });
     expect(newTerm.hits.map(h => h.body)).toContain('goodbye updated');
+  });
+
+  describe('cooperative shutdown during trigram index build', () => {
+    const containsOn = new ConfigService({ search: { containsEnabled: true } });
+
+    it('stops trigram backfill between batches on destroy, keeps contains unavailable, and awaits the active batch', async () => {
+      const repo = ds.getRepository(Message);
+      const bulk = Array.from({ length: 2500 }, (_, i) => ({
+        sessionId: 's1',
+        chatId: 'c1',
+        from: 'a@c.us',
+        to: 'dest@c.us',
+        body: `bulk message ${i}`,
+        type: 'text' as const,
+        direction: MessageDirection.INCOMING,
+        timestamp: 100 + i,
+      }));
+      for (let i = 0; i < bulk.length; i += 200) await repo.insert(bulk.slice(i, i + 200));
+
+      const trigramProvider = new BuiltInFtsProvider(ds, containsOn);
+      const query = ds.query.bind(ds);
+      let backfillBatches = 0;
+      let releaseFirstBatch!: () => void;
+      const firstBatchGate = new Promise<void>(resolve => (releaseFirstBatch = resolve));
+      let enteredFirstBatch!: () => void;
+      const onFirstBatch = new Promise<void>(resolve => (enteredFirstBatch = resolve));
+
+      const querySpy = jest
+        .spyOn(ds, 'query')
+        .mockImplementation(async (sql: string, params?: Parameters<DataSource['query']>[1]) => {
+          if (/m\."rowid" > \?/.test(sql)) {
+            backfillBatches += 1;
+            if (backfillBatches === 1) {
+              enteredFirstBatch();
+              await firstBatchGate;
+            }
+          }
+          return query(sql, params);
+        });
+
+      const buildP = trigramProvider.buildContainsIndex();
+      await onFirstBatch;
+
+      let destroyed = false;
+      const destroyP = Promise.resolve(trigramProvider.onModuleDestroy()).then(() => {
+        destroyed = true;
+      });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(destroyed).toBe(false);
+
+      releaseFirstBatch();
+      await destroyP;
+      await buildP;
+      querySpy.mockRestore();
+
+      expect(destroyed).toBe(true);
+      expect(backfillBatches).toBe(1);
+      await expect(trigramProvider.search({ q: 'bulk', match: 'contains' })).rejects.toBeInstanceOf(
+        NotImplementedException,
+      );
+      await expect(trigramProvider.search({ q: 'bulk', match: 'contains' })).rejects.toThrow(/still being built/);
+    });
+
+    it('does not start a trigram build when adapterHost.listen$ emits after onModuleDestroy', async () => {
+      const listen$ = new Subject<void>();
+      const adapterHost = { listening: false, listen$ } as unknown as HttpAdapterHost;
+      const trigramProvider = new BuiltInFtsProvider(ds, containsOn, adapterHost);
+      const buildSpy = jest.spyOn(trigramProvider, 'buildContainsIndex');
+
+      trigramProvider.onApplicationBootstrap();
+      await trigramProvider.onModuleDestroy();
+      listen$.next();
+      await new Promise(resolve => setImmediate(resolve));
+
+      expect(buildSpy).not.toHaveBeenCalled();
+    });
+
+    it('bounds onModuleDestroy when a trigram build query hangs', async () => {
+      jest.useFakeTimers();
+      try {
+        const hungDs = {
+          options: { type: 'better-sqlite3' },
+          query: jest.fn(() => new Promise(() => undefined)),
+        } as unknown as DataSource;
+        const trigramProvider = new BuiltInFtsProvider(hungDs, containsOn);
+
+        void trigramProvider.buildContainsIndex();
+        let destroyed = false;
+        const destroyP = Promise.resolve(trigramProvider.onModuleDestroy()).then(() => {
+          destroyed = true;
+        });
+
+        await jest.advanceTimersByTimeAsync(999);
+        expect(destroyed).toBe(false);
+        await jest.advanceTimersByTimeAsync(1);
+        expect(destroyed).toBe(true);
+        await destroyP;
+        expect(jest.getTimerCount()).toBe(0);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 });

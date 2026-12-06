@@ -1,6 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { DataSource, QueryRunner } from 'typeorm';
 import { InfraDataService } from './infra-data.service';
+import { readExport } from '../../../test/helpers/read-export';
 import type { MigrationTables } from './migration-tables.types';
 import { Session, SessionStatus } from '../session/entities/session.entity';
 import { Webhook } from '../webhook/entities/webhook.entity';
@@ -19,6 +20,7 @@ import { IntegrationDeliveryFailure } from '../integration/entities/integration-
 import { StatusUpdate } from '../status-store/entities/status-update.entity';
 import { SendIdempotencyKey } from '../message/entities/send-idempotency-key.entity';
 import { AutomationRule } from '../automation/entities/automation-rule.entity';
+import { PacingChatSpelling } from '../message/entities/pacing-chat-spelling.entity';
 import { EngineRegistry } from '../../engine/engine-registry.service';
 import type { IWhatsAppEngine } from '../../engine/interfaces/whatsapp-engine.interface';
 import { HookManager } from '../../core/hooks';
@@ -55,6 +57,7 @@ describe('import-data and the writes of the sessions it removes', () => {
       for (const id of ids) engines.delete(id);
       return Promise.resolve({ stopped: ids, notRunning: [], failed: [] });
     },
+    forgetSession: jest.fn(),
   };
   const cfg = { get: (key: string, fallback?: unknown) => (key === 'dataDatabase.type' ? 'sqlite' : fallback) };
   const newService = (ownership?: object) =>
@@ -124,6 +127,7 @@ describe('import-data and the writes of the sessions it removes', () => {
   };
 
   beforeEach(async () => {
+    sessionService.forgetSession.mockClear();
     process.env.SIMULATE_TYPING = 'false';
     engine.sendTextMessage.mockReset().mockResolvedValue({ id: 'sent-1', timestamp: 1 });
     engine.sendImageMessage.mockReset().mockResolvedValue({ id: 'sent-2', timestamp: 1 });
@@ -147,6 +151,7 @@ describe('import-data and the writes of the sessions it removes', () => {
         IntegrationDeliveryFailure,
         StatusUpdate,
         AutomationRule,
+        PacingChatSpelling,
         SendIdempotencyKey,
       ],
       synchronize: true,
@@ -178,7 +183,7 @@ describe('import-data and the writes of the sessions it removes', () => {
       hooks,
       pacing,
     );
-    const dump = await newService().exportData();
+    const dump = await readExport(newService().exportData());
     onlyS2 = { ...dump.tables, sessions: dump.tables.sessions?.filter(row => row.id === 's2') };
   });
 
@@ -186,6 +191,26 @@ describe('import-data and the writes of the sessions it removes', () => {
     delete process.env.SIMULATE_TYPING;
     jest.restoreAllMocks();
     await ds.destroy();
+  });
+
+  // A restriction with no expiry kept for a removed session would hold the restricted-sessions gauge up for good.
+  it.each([
+    ['a running session it stops', true],
+    ['a stopped session', false],
+  ])('forgets what this process keeps for %s once the removal commits', async (_case, running) => {
+    if (!running) engines.delete('s1');
+
+    const res = await importNow({ stopOrphans: running });
+
+    expect(res.imported).toBe(true);
+    expect(sessionService.forgetSession.mock.calls).toEqual([['s1']]);
+  });
+
+  it('forgets nothing for an import that does not commit', async () => {
+    const res = await importNow({ stopOrphans: true }, withBadRow());
+
+    expect(res.imported).toBe(false);
+    expect(sessionService.forgetSession).not.toHaveBeenCalled();
   });
 
   it('waits for a message insert in flight before replacing the session that owns it', async () => {
@@ -242,7 +267,7 @@ describe('import-data and the writes of the sessions it removes', () => {
       progress: { total: 1, sent: 0, failed: 0, pending: 1, cancelled: 0 },
       results: [],
     });
-    const dump = await newService().exportData();
+    const dump = await readExport(newService().exportData());
 
     await expect(
       importNow({ stopOrphans: true }, { ...dump.tables, sessions: dump.tables.sessions?.filter(r => r.id === 's2') }),

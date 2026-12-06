@@ -44,7 +44,7 @@ func (s *GroupsService) JoinInfo(ctx context.Context, sessionID, code string) (*
 	return &out, nil
 }
 
-// Create makes a new group. Baileys only; whatsapp-web.js answers 501. It answers the group SUMMARY, not the detail shape Get returns — there is
+// Create makes a new group. It answers the group SUMMARY, not the detail shape Get returns: there is
 // no participant list, description, owner or creation time on a create response.
 func (s *GroupsService) Create(ctx context.Context, sessionID string, body CreateGroupRequest) (*GroupSummary, error) {
 	var out GroupSummary
@@ -173,7 +173,7 @@ func (s *GroupsService) GetPicture(ctx context.Context, sessionID, groupID strin
 	return &out, nil
 }
 
-// SetPicture sets the group's picture. Requires admin rights on the group.
+// SetPicture sets the group's picture. Requires the right to edit the group info: an admin, or any member of a group whose info is not restricted to admins.
 func (s *GroupsService) SetPicture(ctx context.Context, sessionID, groupID string, body SetGroupPictureRequest) (*SuccessResult, error) {
 	var out SuccessResult
 	if err := s.client.do(ctx, "PUT", s.base(sessionID)+"/"+pathEscape(groupID)+"/picture", nil, body, &out); err != nil {
@@ -182,7 +182,7 @@ func (s *GroupsService) SetPicture(ctx context.Context, sessionID, groupID strin
 	return &out, nil
 }
 
-// DeletePicture removes the group's picture. Requires admin rights on the group.
+// DeletePicture removes the group's picture. Requires the right to edit the group info: an admin, or any member of a group whose info is not restricted to admins.
 func (s *GroupsService) DeletePicture(ctx context.Context, sessionID, groupID string) (*SuccessResult, error) {
 	var out SuccessResult
 	if err := s.client.do(ctx, "DELETE", s.base(sessionID)+"/"+pathEscape(groupID)+"/picture", nil, nil, &out); err != nil {

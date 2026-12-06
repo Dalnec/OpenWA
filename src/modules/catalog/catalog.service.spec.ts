@@ -45,6 +45,7 @@ describe('CatalogService', () => {
       assertSendAllowed: jest.fn().mockResolvedValue(undefined),
       recordSendSuccess: jest.fn(),
       recordSendFailure: jest.fn(),
+      rememberResolvedNumber: jest.fn(),
       ...pacing,
     };
     return {
@@ -128,14 +129,44 @@ describe('CatalogService', () => {
       });
       const { svc } = makeService({ sendProduct }, pacing);
 
-      await expect(svc.sendProduct('s1', '628123@c.us', 'prod-1', 'Back in stock!')).resolves.toBe(sent);
+      await expect(svc.sendProduct('s1', '628123@c.us', 'prod-1', 'Back in stock!')).resolves.toEqual(sent);
       expect(order).toEqual(['pace', 'send']);
       expect(pacing.assertSendAllowed).toHaveBeenCalledWith('s1', '628123@c.us', { untilSettled: true });
       expect(sendProduct).toHaveBeenCalledWith('628123@c.us', 'prod-1', 'Back in stock!');
     });
 
+    // Baileys reads a group by its exact server, and sent one written `@G.US` as a one-to-one message.
+    it('paces and sends a product to a group written in upper case under the id WhatsApp writes', async () => {
+      const sendProduct = jest.fn().mockResolvedValue(sent);
+      const { svc, pacing } = makeService({ sendProduct });
+
+      await svc.sendProduct('s1', '120363401234567890@G.US', 'prod-1');
+
+      // Pacing also reads the chat's history under the id as written, where an earlier version filed its sends.
+      expect(pacing.assertSendAllowed).toHaveBeenCalledWith('s1', '120363401234567890@g.us', {
+        untilSettled: true,
+        writtenAs: '120363401234567890@G.US',
+      });
+      expect(sendProduct).toHaveBeenCalledWith('120363401234567890@g.us', 'prod-1', undefined);
+    });
+
     // A product card is a chat send like any other, so a moderation plugin that polices every chat
     // send must be able to stop it too.
+    it('answers the id and the time of the message, and nothing else the engine result names', async () => {
+      // The engine names the number WhatsApp resolved for the row a send stores; this route stores none.
+      const sendProduct = jest
+        .fn()
+        .mockResolvedValue({ id: 'OUT-1', timestamp: 1_700_000_101, resolvedChatId: '551187654321@c.us' });
+      const { svc, pacing } = makeService({ sendProduct });
+
+      await expect(svc.sendProduct('s1', '5511987654321@c.us', 'prod-1')).resolves.toStrictEqual({
+        id: 'OUT-1',
+        timestamp: 1_700_000_101,
+      });
+      // Pacing is told all the same, so the next send to the written id is not read as a new conversation.
+      expect(pacing.rememberResolvedNumber.mock.calls).toEqual([['s1', '5511987654321@c.us', '551187654321@c.us']]);
+    });
+
     it('offers the product send to message:sending and sends nothing when a plugin vetoes it', async () => {
       const hookManager = { execute: jest.fn().mockResolvedValue({ continue: false }) };
       const sendProduct = jest.fn().mockResolvedValue(sent);
@@ -167,7 +198,7 @@ describe('CatalogService', () => {
       const sendProduct = jest.fn().mockResolvedValue(sent);
       const { svc } = makeService({ sendProduct }, undefined, hookManager);
 
-      await expect(svc.sendProduct('s1', '628123@c.us', 'prod-1', 'Back in stock!')).resolves.toBe(sent);
+      await expect(svc.sendProduct('s1', '628123@c.us', 'prod-1', 'Back in stock!')).resolves.toEqual(sent);
       expect(sendProduct).toHaveBeenCalledWith('628123@c.us', 'prod-2', 'Rewritten');
     });
 
@@ -244,7 +275,7 @@ describe('CatalogService', () => {
       });
       const { svc } = makeService({ sendProduct }, pacing, passThroughHooks());
 
-      await expect(svc.sendProduct('s1', '628123@c.us', 'prod-1')).resolves.toBe(sent);
+      await expect(svc.sendProduct('s1', '628123@c.us', 'prod-1')).resolves.toEqual(sent);
       expect(settledDuringSend).toBe(0);
       expect(release.mock.calls).toEqual([[true]]);
     });
@@ -284,7 +315,7 @@ describe('CatalogService', () => {
       const sendProduct = jest.fn().mockResolvedValue(sent);
       const { svc } = makeService({ sendProduct }, undefined, new HookManager() as never);
 
-      await expect(svc.sendProduct('s1', '628123@c.us', 'prod-1', null as unknown as string)).resolves.toBe(sent);
+      await expect(svc.sendProduct('s1', '628123@c.us', 'prod-1', null as unknown as string)).resolves.toEqual(sent);
 
       expect(sendProduct).toHaveBeenCalledWith('628123@c.us', 'prod-1', undefined);
     });

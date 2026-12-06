@@ -215,6 +215,8 @@ stateDiagram-v2
     Authenticating --> Failed: Credentials rejected
     Ready --> Disconnected: disconnect() / dropped link
     Ready --> Failed: Fatal error
+    Ready --> ActionRequired: Onboarding modal needs a person (whatsapp-web.js)
+    ActionRequired --> Disconnected: disconnect() / dropped link
     Disconnected --> [*]
     Failed --> [*]
 ```
@@ -945,12 +947,12 @@ export interface EngineEventCallbacks {
   onMessageReaction?: (event: ReactionEvent) => void;
   onMessageEdited?: (message: EditedMessage) => void;
   onEventResponse?: (event: EventResponseEvent) => void; // an RSVP to a WhatsApp event; Baileys only
-  onPollVote?: (event: PollVoteEvent) => void; // a voter's new selection on a poll; whatsapp-web.js only
+  onPollVote?: (event: PollVoteEvent) => void; // a voter's new selection on a poll
   onGroupEvent?: (event: GroupEvent) => void; // kind selects group.join / group.leave / group.update / group.join_request
   onCall?: (event: IncomingCallEvent) => void; // incoming call ringing; Baileys can rejectCall() while it rings
   onHistoryMessages?: (messages: IncomingMessage[]) => void | Promise<IncomingMessage[] | void>; // bulk initial sync; persist, don't dispatch
   onDisconnected?: (reason: string) => void; // recoverable -> reconnect
-  onReconnecting?: (attempt: number, nextDelayMs: number) => void; // engines that retry internally (Baileys)
+  onReconnecting?: (attempt: number, nextDelayMs: number, context?: ReconnectContext) => void; // engines that retry internally (Baileys); context: how far the closed connection had got
   onStateChanged?: (state: EngineStatus) => void;
   onActionRequired?: (reason: string) => void; // engine alive, but an operator must act
   onAccountRestriction?: (restriction: AccountRestriction | null) => void; // null = restriction lifted
@@ -1462,14 +1464,15 @@ return {
 
 #### SQLite Considerations
 
-> **Note:** OpenWA does not currently apply SQLite-specific concurrency hardening. There is **no**
-> `journal_mode = WAL` PRAGMA, no `SqliteWriteQueueService`, and no application-level write
-> serialization in the source. SQLite is used with TypeORM's defaults apart from a fixed 30 s busy
-> timeout (`SQLITE_BUSY_TIMEOUT_MS`), so its standard single-writer behavior applies. For high
-> write-concurrency or multi-session deployments, use PostgreSQL (`DATABASE_TYPE=postgres`).
-> `MAX_CONCURRENT_SESSIONS` (default `0`, unlimited) caps concurrent sessions on any database.
-> Cross-dialect schema differences are handled at migration time (see below), not by a runtime
-> optimizations layer.
+> **Note:** OpenWA opens every SQLite database file (`openwa.sqlite`, `main.sqlite`) in WAL mode with
+> `synchronous = NORMAL` and a 64 MiB `journal_size_limit` by default, and a statement waits up to 30 s
+> for a busy database (`SQLITE_BUSY_TIMEOUT_MS`); see
+> [05 - SQLite Journal Mode (WAL)](./05-database-design.md#sqlite-journal-mode-wal). On a network
+> filesystem such as NFS or SMB, where SQLite cannot hold WAL, set `SQLITE_JOURNAL_MODE=DELETE`. SQLite
+> still takes one writer at a time, so for high write-concurrency or multi-session deployments, use
+> PostgreSQL (`DATABASE_TYPE=postgres`). `MAX_CONCURRENT_SESSIONS` (default `0`, unlimited) caps
+> concurrent sessions on any database. Cross-dialect schema differences are handled at migration time
+> (see below), not by a runtime optimizations layer.
 
 #### Migration Strategy
 
